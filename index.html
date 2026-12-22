@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111827">
+<title>Город добычи — прототип</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#0b1220;--panel:#151f30;--panel2:#1d2a3d;--gold:#f5c451;--mint:#6ee7b7;--muted:#9aabc1;--line:#2b3a50;--red:#fb7185}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+header{height:58px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;background:#101a2a;border-bottom:1px solid var(--line);position:relative;z-index:500}
+.logo{font-weight:900;letter-spacing:.3px}.logo span{color:var(--gold)}.wallet{font-weight:800;color:var(--gold);background:#2b2618;padding:8px 11px;border-radius:12px}
+#map{height:calc(100dvh - 58px - 192px);min-height:290px;background:#dce6e1;z-index:1}
+.bottom{height:192px;background:var(--panel);border-top:1px solid var(--line);padding:10px 12px 12px;overflow:auto}
+.stats{display:flex;gap:8px;margin-bottom:9px}.stat{flex:1;background:var(--panel2);border:1px solid var(--line);padding:8px;border-radius:12px;min-width:0}.stat small{display:block;color:var(--muted);font-size:10px}.stat b{font-size:14px}
+.actions{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.action{border:1px solid var(--line);border-radius:12px;background:#243247;color:white;padding:9px 3px;font-size:11px;font-weight:750;min-height:56px}.action .emoji{font-size:19px;display:block;margin-bottom:3px}.action:active{transform:scale(.97)}.action.primary{background:#5b4314;border-color:#96732a}.action:disabled{opacity:.42}
+#toast{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:1000;background:#111c2c;border:1px solid #53647b;padding:10px 14px;border-radius:12px;box-shadow:0 8px 30px #0006;display:none;text-align:center;max-width:90%;font-size:13px}
+.modal{position:fixed;inset:0;background:#0009;z-index:1200;display:none;align-items:center;justify-content:center;padding:18px}.sheet{width:min(440px,100%);background:var(--panel);border:1px solid #3a4b63;border-radius:20px;padding:17px;box-shadow:0 20px 70px #0008}.sheet h2{margin:0 0 7px;font-size:20px}.sheet p{color:var(--muted);font-size:13px;line-height:1.45}.sheet .close{float:right;background:none;border:0;color:white;font-size:23px}.upgrade{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px;margin:7px 0;color:white}.upgrade small{display:block;color:var(--muted);margin-top:3px}.upgrade strong{color:var(--gold);white-space:nowrap}.primaryBtn{width:100%;border:0;border-radius:12px;background:var(--gold);color:#201707;padding:12px;font-weight:900;margin-top:8px}
+.leaflet-popup-content-wrapper{border-radius:12px}.leaflet-popup-content{font-family:system-ui;min-width:150px}.popbtn{background:#25354b;color:white;border:0;border-radius:8px;padding:8px 10px;margin-top:7px;width:100%;font-weight:700}
+.unitIcon{font-size:24px;text-shadow:0 2px 3px #0009}.buildingIcon{font-size:24px;text-shadow:0 1px 3px #0007}
+.hint{font-size:10px;color:var(--muted);margin-top:7px;text-align:center}
+@media(min-width:700px){#map{height:calc(100dvh - 58px - 150px)}.bottom{height:150px}.actions{max-width:700px;margin:auto}.stats{max-width:700px;margin:0 auto 9px}}
+</style>
+</head>
+<body>
+<header><div class="logo">🏙️ ГОРОД <span>ДОБЫЧИ</span></div><div class="wallet">🪙 <span id="coins">12000</span></div></header>
+<div id="map"></div>
+<div class="bottom">
+ <div class="stats">
+  <div class="stat"><small>Пчёлки в полёте</small><b id="active">0</b></div>
+  <div class="stat"><small>Уровень пчёлки</small><b id="level">1</b></div>
+  <div class="stat"><small>Джинн</small><b id="charges">3 заряда</b></div>
+ </div>
+ <div class="actions">
+  <button class="action primary" id="beeBtn"><span class="emoji">🐝</span>Отправить</button>
+  <button class="action" id="genieBtn"><span class="emoji">🧞</span>Джинн</button>
+  <button class="action" id="upgradeBtn"><span class="emoji">⬆️</span>Улучшения</button>
+  <button class="action" id="helpBtn"><span class="emoji">📖</span>Правила</button>
+ </div>
+ <div class="hint">Нажми на здание на карте, чтобы отправить пчёлку. Можно отправлять несколько сразу.</div>
+</div>
+<div id="toast"></div>
+<div class="modal" id="modal"><div class="sheet"><button class="close" id="close">×</button><div id="modalBody"></div></div></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+ const $=id=>document.getElementById(id);
+ let coins=12000,level=1,charges=3,active=0,selected=null,bees=[],drops=[];
+ const map=L.map('map',{zoomControl:false}).setView([55.7522,37.6156],15);
+ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+ L.control.zoom({position:'topright'}).addTo(map);
+ const buildings=[];
+ const samples=[
+  {dx:.0012,dy:.0005,name:'Торговый центр',kind:'🏬',own:false,loot:18000},
+  {dx:-.0009,dy:.0008,name:'Склад',kind:'🏭',own:true,loot:7200},
+  {dx:.0003,dy:-.0011,name:'Мастерская',kind:'🏠',own:false,loot:12000},
+  {dx:-.0014,dy:-.0005,name:'Старая постройка',kind:'🏚️',own:false,loot:9000,burned:true},
+  {dx:.0017,dy:-.0010,name:'Моя постройка',kind:'🏪',own:true,loot:5600},
+  {dx:-.0002,dy:.0016,name:'Чужая лавка',kind:'🏪',own:false,loot:15000}
+ ];
+ let center=map.getCenter();
+ function addBuilding(s){
+  const b={...s,lat:center.lat+s.dy,lng:center.lng+s.dx,marker:null};
+  const icon=L.divIcon({className:'',html:`<div class="buildingIcon">${b.burned?'🔥':b.kind}</div>`,iconSize:[30,30],iconAnchor:[15,15]});
+  b.marker=L.marker([b.lat,b.lng],{icon}).addTo(map);
+  b.marker.bindPopup(`<b>${b.name}</b><br>${b.own?'🟢 Своя постройка':'🔴 Чужая постройка'}<br>Добыча: ${b.loot.toLocaleString('ru-RU')} 🪙<br><button class="popbtn" onclick="window.sendBee(${buildings.length})">🐝 Отправить пчёлку</button>`);
+  buildings.push(b);
+ }
+ samples.forEach(addBuilding);
+ function toast(t){$('toast').textContent=t;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',2600)}
+ function render(){$('coins').textContent=Math.floor(coins).toLocaleString('ru-RU');$('active').textContent=active;$('level').textContent=level;$('charges').textContent=charges+' заряда';}
+ function modal(html){$('modalBody').innerHTML=html;$('modal').style.display='flex'}
+ $('close').onclick=()=>$('modal').style.display='none';$('modal').onclick=e=>{if(e.target===$('modal'))$('modal').style.display='none'};
+ window.sendBee=(i)=>{
+  const b=buildings[i]; if(!b||b.loot<=0){toast('В этой постройке больше нет добычи');return}
+  const capacity=2500+(level-1)*1000, speed=150*level, rate=150*level;
+  const amount=Math.min(capacity,b.loot);
+  if(!b.own && b.burned){toast('Пчёлка не может красть из сожжённой постройки');return}
+  b.loot-=amount;active++;
+  const start=map.getCenter(), dest=L.latLng(b.lat,b.lng);
+  const marker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="unitIcon">🐝</div>',iconSize:[28,28],iconAnchor:[14,14]})}).addTo(map);
+  const bee={marker,b,amount,phase:0,t:0,start,dest,capacity};bees.push(bee);
+  toast(`Пчёлка вылетела за ${amount.toLocaleString('ru-RU')} монетами`);
+  b.marker.setPopupContent(`<b>${b.name}</b><br>Осталось: ${b.loot.toLocaleString('ru-RU')} 🪙`);
+  render();
+ };
+ $('beeBtn').onclick=()=>{const available=buildings.findIndex(b=>b.loot>0);if(available<0){toast('Добыча закончилась');return}window.sendBee(available);};
+ $('genieBtn').onclick=()=>{
+  if(charges<=0){toast('У джинна закончились заряды');return}
+  const target=buildings.find(b=>b.burned&&b.loot>0)||buildings.find(b=>b.loot>0);
+  if(!target){toast('На карте нет мешков для джинна');return}
+  charges--;active++;const start=map.getCenter(),dest=L.latLng(target.lat,target.lng);
+  const marker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="unitIcon">🧞</div>',iconSize:[30,30],iconAnchor:[15,15]})}).addTo(map);
+  bees.push({marker,b:target,amount:Math.min(5000,target.loot),phase:0,t:0,start,dest,genie:true});
+  target.loot-=Math.min(5000,target.loot);toast('Джинн отправился за мешком монет!');render();
+ };
+ $('upgradeBtn').onclick=()=>{
+  const cost=level*5000;
+  modal(`<h2>⬆️ Улучшения пчёлки</h2><p>Каждый уровень увеличивает вместимость, скорость передвижения и скорость сбора/кражи.</p><div class="upgrade"><div><b>Уровень ${level+1}</b><small>Вместимость: ${2500+level*1000} монет · сбор: ${150*level} монет/с</small></div><strong>${cost.toLocaleString('ru-RU')} 🪙</strong></div><button class="primaryBtn" id="buy">Купить улучшение</button>`);
+  $('buy').onclick=()=>{if(coins<cost){toast('Недостаточно монет');return}coins-=cost;level++;$('modal').style.display='none';render();toast('Пчёлки улучшены до '+level+' уровня!')};
+ };
+ $('helpBtn').onclick=()=>modal(`<h2>📖 Как играть</h2><p><b>🐝 Пчёлки.</b> Нажми на постройку и отправь пчёлку. Свои постройки она собирает, чужие обворовывает. Можно отправлять сколько угодно пчёлок одновременно. Вместимость первого уровня — 2 500 монет, скорость кражи — 150 монет/сек.</p><p>Когда мешок заполнится, пчёлка вернётся в твой круг и доставит добычу. Если инвентарь заполнен, мешок останется на земле внутри круга.</p><p><b>🧞 Джинн.</b> У него 3 заряда. Он забирает мешки монет с сожжённых построек или приносит моды. После трёх использований исчезает.</p><p><i>Это первая браузерная версия: пока используется тестовая карта и упрощённая логика инвентаря.</i></p>`);
+ // Bee flight loop: fly to target, then return, then deposit.
+ setInterval(()=>{
+  bees.forEach((bee,idx)=>{
+   bee.t+=0.035;
+   if(bee.phase===0){
+    const p=bee.start.interpolate(bee.dest,Math.min(1,bee.t*2.2));bee.marker.setLatLng(p);
+    if(bee.t>=.46){bee.phase=1;bee.t=0;bee.start=bee.dest;bee.dest=map.getCenter();}
+   }else{
+    const p=bee.start.interpolate(bee.dest,Math.min(1,bee.t*2.2));bee.marker.setLatLng(p);
+    if(bee.t>=.46){
+     bee.marker.remove();coins+=bee.amount;active--;bees[idx]=null;
+     toast(`Добыча доставлена: +${bee.amount.toLocaleString('ru-RU')} 🪙`);render();
+    }
+   }
+  });
+  bees=bees.filter(Boolean);
+ },120);
+ // GPS: optional. The game works without location permission.
+ function locate(){if(!navigator.geolocation){toast('Геолокация не поддерживается');return}
+  navigator.geolocation.getCurrentPosition(pos=>{const p=[pos.coords.latitude,pos.coords.longitude];map.setView(p,16);toast('Карта перемещена к вашему местоположению');},()=>toast('Не удалось получить геопозицию. Игра работает в демо-режиме.'),{enableHighAccuracy:true,timeout:9000});
+ }
+ const gps=L.control({position:'topleft'});gps.onAdd=()=>{const d=L.DomUtil.create('div','leaflet-bar');d.innerHTML='<a href="#" title="Моё местоположение" style="font-size:18px;text-decoration:none">⌖</a>';d.firstChild.onclick=e=>{e.preventDefault();locate()};return d};gps.addTo(map);
+ render();
+})();
+</script>
+</body></html>
