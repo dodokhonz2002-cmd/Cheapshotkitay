@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111827">
+<title>Город добычи — GPS</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#0b1220;--panel:#151f30;--panel2:#1d2a3d;--gold:#f5c451;--mint:#6ee7b7;--muted:#9aabc1;--line:#2b3a50}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+header{height:58px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;background:#101a2a;border-bottom:1px solid var(--line);position:relative;z-index:500}
+.logo{font-weight:900}.logo span{color:var(--gold)}.wallet{font-weight:800;color:var(--gold);background:#2b2618;padding:8px 11px;border-radius:12px}
+#map{height:calc(100dvh - 58px - 192px);min-height:290px;background:#dce6e1;z-index:1}
+.bottom{height:192px;background:var(--panel);border-top:1px solid var(--line);padding:10px 12px 12px;overflow:auto}
+.stats{display:flex;gap:8px;margin-bottom:9px}.stat{flex:1;background:var(--panel2);border:1px solid var(--line);padding:8px;border-radius:12px;min-width:0}.stat small{display:block;color:var(--muted);font-size:10px}.stat b{font-size:14px}
+.actions{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.action{border:1px solid var(--line);border-radius:12px;background:#243247;color:white;padding:9px 3px;font-size:11px;font-weight:750;min-height:56px}.action .emoji{font-size:19px;display:block;margin-bottom:3px}.action.primary{background:#5b4314;border-color:#96732a}
+#toast{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:1000;background:#111c2c;border:1px solid #53647b;padding:10px 14px;border-radius:12px;display:none;text-align:center;max-width:90%;font-size:13px}
+.modal{position:fixed;inset:0;background:#0009;z-index:1200;display:none;align-items:center;justify-content:center;padding:18px}.sheet{width:min(440px,100%);background:var(--panel);border:1px solid #3a4b63;border-radius:20px;padding:17px}.sheet h2{margin:0 0 7px}.sheet p{color:var(--muted);font-size:13px;line-height:1.45}.close{float:right;background:none;border:0;color:white;font-size:23px}
+.upgrade{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px;margin:7px 0;color:white}.upgrade small{display:block;color:var(--muted);margin-top:3px}.upgrade strong{color:var(--gold)}
+.primaryBtn{width:100%;border:0;border-radius:12px;background:var(--gold);color:#201707;padding:12px;font-weight:900;margin-top:8px}
+.leaflet-popup-content{font-family:system-ui;min-width:155px}.popbtn{background:#25354b;color:white;border:0;border-radius:8px;padding:8px;margin-top:7px;width:100%;font-weight:700}
+.avatar{font-size:27px;filter:drop-shadow(0 2px 3px #0009)}.buildingIcon{font-size:22px;text-shadow:0 1px 3px #0008}.unitIcon{font-size:24px;text-shadow:0 2px 3px #0009}
+.hint{font-size:10px;color:var(--muted);margin-top:7px;text-align:center}
+.status{position:absolute;z-index:450;top:68px;left:10px;background:#101a2add;color:white;padding:7px 10px;border-radius:10px;font-size:11px;max-width:70%}
+@media(min-width:700px){#map{height:calc(100dvh - 58px - 150px)}.bottom{height:150px}.actions{max-width:700px;margin:auto}.stats{max-width:700px;margin:0 auto 9px}}
+</style>
+</head>
+<body>
+<header><div class="logo">🏙️ ГОРОД <span>ДОБЫЧИ</span></div><div class="wallet">🪙 <span id="coins">12 000</span></div></header>
+<div id="map"></div><div class="status" id="status">📍 Определяем местоположение…</div>
+<div class="bottom"><div class="stats">
+<div class="stat"><small>Пчёлки в полёте</small><b id="active">0</b></div>
+<div class="stat"><small>Уровень пчёлки</small><b id="level">1</b></div>
+<div class="stat"><small>Джинн</small><b id="charges">3 заряда</b></div></div>
+<div class="actions">
+<button class="action primary" id="beeBtn"><span class="emoji">🐝</span>Отправить</button>
+<button class="action" id="genieBtn"><span class="emoji">🧞</span>Джинн</button>
+<button class="action" id="upgradeBtn"><span class="emoji">⬆️</span>Улучшения</button>
+<button class="action" id="helpBtn"><span class="emoji">📖</span>Правила</button></div>
+<div class="hint">Нажми на здание, чтобы отправить пчёлку. Постройки загружаются вокруг тебя.</div></div>
+<div id="toast"></div><div class="modal" id="modal"><div class="sheet"><button class="close" id="close">×</button><div id="modalBody"></div></div></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+let coins=12000,level=1,charges=3,active=0,bees=[],buildings=[],avatarMarker=null,playerPos=null,loading=false,lastQuery='',toastTimer;
+const map=L.map('map',{zoomControl:false}).setView([55.7522,37.6156],15);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+L.control.zoom({position:'topright'}).addTo(map);
+const buildingLayer=L.layerGroup().addTo(map),unitLayer=L.layerGroup().addTo(map);
+function toast(t){$('toast').textContent=t;$('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').style.display='none',3000)}
+function render(){$('coins').textContent=Math.floor(coins).toLocaleString('ru-RU');$('active').textContent=active;$('level').textContent=level;$('charges').textContent=charges+' заряда'}
+function status(t){$('status').textContent=t}
+function modal(html){$('modalBody').innerHTML=html;$('modal').style.display='flex'}
+$('close').onclick=()=>$('modal').style.display='none';$('modal').onclick=e=>{if(e.target===$('modal'))$('modal').style.display='none'};
+function setAvatar(lat,lon){playerPos=L.latLng(lat,lon);if(!avatarMarker){const icon=L.divIcon({className:'',html:'<div class="avatar">🧍</div>',iconSize:[36,36],iconAnchor:[18,18]});avatarMarker=L.marker(playerPos,{icon,zIndexOffset:1000}).addTo(map).bindPopup('<b>Твой персонаж</b><br>Текущее GPS-местоположение');}else avatarMarker.setLatLng(playerPos);}
+function interpolate(a,b,t){return L.latLng(a.lat+(b.lat-a.lat)*t,a.lng+(b.lng-a.lng)*t)}
+function iconFor(tags={}){const v=(tags.shop||tags.amenity||tags.building||'').toLowerCase();if(['supermarket','mall','convenience'].includes(v)||v==='retail')return '🏬';if(['industrial','warehouse','factory'].includes(v))return '🏭';if(['office','commercial'].includes(v))return '🏢';if(['school','university','college'].includes(v))return '🏫';if(['hospital','clinic'].includes(v))return '🏥';return '🏠'}
+function addOSMBuilding(el){
+ let lat,lon;if(el.type==='way'&&el.center){lat=el.center.lat;lon=el.center.lon}else if(el.lat&&el.lon){lat=el.lat;lon=el.lon}else return;
+ const key=el.type+'/'+el.id;if(buildings.some(b=>b.key===key))return;
+ const tags=el.tags||{},name=tags.name||tags['name:ru']||({house:'Жилой дом',industrial:'Промышленное здание',commercial:'Коммерческое здание'}[tags.building]||'Постройка');
+ const b={key,lat,lng:lon,name,kind:iconFor(tags),loot:Math.floor(2500+Math.random()*12500),own:false,burned:false};
+ const marker=L.marker([lat,lon],{icon:L.divIcon({className:'',html:`<div class="buildingIcon">${b.kind}</div>`,iconSize:[30,30],iconAnchor:[15,15]})}).addTo(buildingLayer);
+ b.marker=marker;marker.bindPopup(`<b>${name.replace(/[<>&"]/g,'')}</b><br>Объект OpenStreetMap<br>Добыча: ${b.loot.toLocaleString('ru-RU')} 🪙<br><button class="popbtn" onclick="window.sendBee('${key}')">🐝 Отправить пчёлку</button>`);
+ buildings.push(b);
+}
+async function loadBuildings(force=false){
+ if(loading||map.getZoom()<14)return;
+ const c=map.getCenter(),r=5000,cell=`${c.lat.toFixed(3)},${c.lng.toFixed(3)},${map.getZoom()}`;
+ if(!force&&cell===lastQuery)return;loading=true;lastQuery=cell;status('🏘️ Загружаем здания в радиусе 5 км…');
+ const query=`[out:json][timeout:25];(way["building"](around:${r},${c.lat},${c.lng}););out center tags 450;`;
+ const endpoints=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+ let data=null;
+ for(const endpoint of endpoints){try{const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:'data='+encodeURIComponent(query)});if(!res.ok)throw Error('HTTP '+res.status);data=await res.json();break}catch(e){}}
+ if(data?.elements){data.elements.forEach(addOSMBuilding);status(`🏘️ Найдено зданий: ${buildings.length} · радиус 5 км`);if(!buildings.length)toast('В этой области OpenStreetMap пока нет данных о зданиях.');}
+ else{status('⚠️ Не удалось загрузить здания. Попробуй ещё раз позже.');toast('Сервер карты временно не отвечает. Сама карта работает.');}
+ loading=false;
+}
+function locate(){
+ if(!navigator.geolocation){toast('Геолокация не поддерживается браузером');status('📍 GPS недоступен');return}
+ status('📍 Ожидаем разрешение GPS…');
+ navigator.geolocation.getCurrentPosition(pos=>{
+ const {latitude,longitude}=pos.coords;setAvatar(latitude,longitude);map.setView([latitude,longitude],16);status('📍 Ты здесь · GPS активен');loadBuildings(true);
+ if(navigator.geolocation.watchPosition){navigator.geolocation.watchPosition(p=>{setAvatar(p.coords.latitude,p.coords.longitude);status('📍 GPS активен · аватар обновлён');},{},{enableHighAccuracy:true,maximumAge:10000,timeout:20000});}
+ },err=>{status('📍 GPS не разрешён · демо-режим');toast('Разреши геолокацию в настройках браузера. Используем демо-карту.');setAvatar(map.getCenter().lat,map.getCenter().lng);loadBuildings(true);},{enableHighAccuracy:true,timeout:12000,maximumAge:10000});
+}
+const gps=L.control({position:'topleft'});gps.onAdd=()=>{const d=L.DomUtil.create('div','leaflet-bar');d.innerHTML='<a href="#" title="Моё местоположение" style="font-size:20px;text-decoration:none">⌖</a>';d.firstChild.onclick=e=>{e.preventDefault();locate()};return d};gps.addTo(map);
+map.on('moveend',()=>loadBuildings());map.on('zoomend',()=>loadBuildings());
+window.sendBee=(key)=>{const b=buildings.find(x=>x.key===key);if(!b||b.loot<=0){toast('В этой постройке больше нет добычи');return}
+ const amount=Math.min(2500+(level-1)*1000,b.loot);b.loot-=amount;active++;
+ const start=playerPos||map.getCenter(),dest=L.latLng(b.lat,b.lng);
+ const marker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="unitIcon">🐝</div>',iconSize:[28,28],iconAnchor:[14,14]})}).addTo(unitLayer);
+ bees.push({marker,amount,start,dest,phase:0,t:0});b.marker.setPopupContent(`<b>${b.name}</b><br>Осталось: ${b.loot.toLocaleString('ru-RU')} 🪙`);toast('Пчёлка вылетела за добычей');render();};
+$('beeBtn').onclick=()=>{const b=buildings.find(x=>x.loot>0);if(b)window.sendBee(b.key);else toast('Нет доступных построек с добычей. Приблизь карту или переместись.')};
+$('genieBtn').onclick=()=>{if(charges<=0){toast('У джинна закончились заряды');return}const b=buildings.find(x=>x.loot>0);if(!b){toast('Сначала загрузи здания на карте');return}charges--;const amount=Math.min(5000,b.loot);b.loot-=amount;active++;const start=playerPos||map.getCenter(),dest=L.latLng(b.lat,b.lng);const marker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="unitIcon">🧞</div>',iconSize:[30,30],iconAnchor:[15,15]})}).addTo(unitLayer);bees.push({marker,amount,start,dest,phase:0,t:0});toast('Джинн отправился за добычей!');render()};
+$('upgradeBtn').onclick=()=>{const cost=level*5000;modal(`<h2>⬆️ Улучшения пчёлки</h2><p>Каждый уровень увеличивает вместимость мешка.</p><div class="upgrade"><div><b>Уровень ${level+1}</b><small>Вместимость: ${2500+level*1000} монет</small></div><strong>${cost.toLocaleString('ru-RU')} 🪙</strong></div><button class="primaryBtn" id="buy">Купить улучшение</button>`);$('buy').onclick=()=>{if(coins<cost){toast('Недостаточно монет');return}coins-=cost;level++;$('modal').style.display='none';render();toast('Уровень повышен!')}};
+$('helpBtn').onclick=()=>modal('<h2>📖 Как играть</h2><p>Разреши GPS, чтобы поставить аватар в реальном месте. Приблизь карту до уровня улиц: здания загружаются из OpenStreetMap в радиусе примерно 5 км. Нажми на здание и отправь пчёлку. Она заберёт добычу и вернётся к твоему персонажу.</p><p>Для загрузки объектов нужен интернет. Данные о зданиях предоставляются OpenStreetMap через Overpass API; доступность зависит от их серверов и заполненности карты.</p>');
+setInterval(()=>{bees.forEach((bee,i)=>{bee.t+=.035;const t=Math.min(1,bee.t*2.2);if(bee.phase===0){bee.marker.setLatLng(interpolate(bee.start,bee.dest,t));if(t>=1){bee.phase=1;bee.t=0;bee.start=bee.dest;bee.dest=playerPos||map.getCenter()}}else{bee.marker.setLatLng(interpolate(bee.start,bee.dest,t));if(t>=1){bee.marker.remove();coins+=bee.amount;active--;bees[i]=null;toast(`Добыча доставлена: +${bee.amount.toLocaleString('ru-RU')} 🪙`);render()}}});bees=bees.filter(Boolean)},120);
+render();locate();
+})();
+</script>
+</body></html>
